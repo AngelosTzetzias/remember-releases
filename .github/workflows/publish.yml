@@ -1,0 +1,42 @@
+name: Publish Android download
+on:
+  push:
+    branches: ['incoming/v*']
+permissions:
+  contents: write
+concurrency: public-download
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify incoming APK and publish once
+        run: |
+          set -euo pipefail
+          tag=${GITHUB_REF_NAME#incoming/}
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          VERSION=${tag#v}
+          apk="Remember-$VERSION.apk"
+          gh api -H "Accept: application/vnd.github.raw+json" "repos/$GH_REPO/contents/$apk?ref=$GITHUB_SHA" > "$apk"
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$tools" verify --print-certs "$apk" > cert.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 39a6a005c1c1ac61150d52874d194d9f766b0770243be7d7ea02fd5f75fd1a35' cert.txt
+          "$(dirname "$tools")/aapt" dump badging "$apk" > manifest.txt
+          grep '^package: ' manifest.txt | grep -F "name='com.angelostzetzias.remember'" | grep -F "versionName='$VERSION'"
+          if grep -q '^application-debuggable' manifest.txt; then exit 1; fi
+          sha=$(sha256sum "$apk" | cut -d' ' -f1)
+          api="repos/$GH_REPO"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            printf 'Download **%s** under Assets on Android 7.0 or later. Open it to install or update Remember.\n\nSHA-256: %s\n' "$apk" "$sha" > notes.md
+            gh release create "$tag" "$apk" --draft --target main --title "Remember $tag" --notes-file notes.md
+          fi
+          rid=$(gh release view "$tag" --json databaseId --jq .databaseId)
+          [[ "$rid" =~ ^[0-9]+$ ]]
+          gh api "$api/releases/$rid/assets" | jq -e --arg name "$apk" --arg digest "sha256:$sha" 'length == 1 and .[0].name == $name and .[0].digest == $digest'
+          if [[ $(gh api "$api/releases/$rid" --jq .draft) == true ]]; then
+            gh release edit "$tag" --draft=false
+          fi
+          [[ $(gh api "$api/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha) == "$GITHUB_SHA" ]]
+          gh api -X DELETE "$api/git/refs/heads/$GITHUB_REF_NAME"
