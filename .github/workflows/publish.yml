@@ -19,7 +19,9 @@ jobs:
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           VERSION=${tag#v}
           apk="Remember-$VERSION.apk"
-          gh api -H "Accept: application/vnd.github.raw+json" "repos/$GH_REPO/contents/$apk?ref=$GITHUB_SHA" > "$apk"
+          git clone --depth 1 --single-branch --branch "$GITHUB_REF_NAME" "https://github.com/$GH_REPO.git" delivery
+          [[ $(git -C delivery rev-parse HEAD) == "$GITHUB_SHA" ]]
+          git -C delivery show "HEAD:$apk" > "$apk"
           test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
           tools="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           "$tools" verify --verbose --print-certs "$apk" | tee cert.txt
